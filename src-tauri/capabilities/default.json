@@ -1,0 +1,16 @@
+{
+  "identifier": "main-window",
+  "description": "IPC access for the main Basalt Station window only",
+  "windows": ["main"],
+  "permissions": [
+    "core:app:default",
+    "core:event:default",
+    "core:path:default",
+    "core:window:default",
+    "core:webview:default",
+    "core:webview:allow-create-webview",
+    "core:webview:allow-webview-close",
+    "core:webview:allow-webview-position",
+    "core:webview:allow-webview-size"
+  ]
+}

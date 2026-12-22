@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "models": [
+    {
+      "alias": "muse",
+      "kv": "fp8",
+      "max-context": 1048576,
+      "max-running": 1,
+      "model": "../models/Muse-Glimmer-1.5-30B-NVFP4.basalt",
+      "top-k": 64,
+      "vision": "dynamic"
+    }
+  ],
+  "engine": {},
+  "server": {
+    "allowed-host": [
+      "host.docker.internal"
+    ],
+    "host": "127.0.0.1",
+    "port": 8080
+  }
+}
