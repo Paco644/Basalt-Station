@@ -1,0 +1,72 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  publish-tauri:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.5.0
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+      - run: bun install --frozen-lockfile
+        working-directory: frontend
+      - run: bun run lint && bun run check && bun run test
+        working-directory: frontend
+      - run: bun audit --audit-level=high
+        working-directory: frontend
+      - run: cargo fmt --check
+        working-directory: src-tauri
+      - run: cargo test
+        working-directory: src-tauri
+      - run: cargo clippy --all-targets -- -D warnings
+        working-directory: src-tauri
+      - name: Install Rust audit tool
+        run: cargo install cargo-audit --locked
+        working-directory: src-tauri
+      - run: cargo audit
+        working-directory: src-tauri
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: src-tauri
+          tagName: ${{ github.ref_name }}
+          releaseName: Basalt Station ${{ github.ref_name }}
+          releaseBody: |
+            Basalt Station ${{ github.ref_name }}
+
+            ## Current features
+
+            - [x] Serve models from saved configs directly in the UI.
+            - [x] Browse models in the model browser.
+
+            Download the Windows MSI, NSIS setup executable, or ZIP archive containing both installers.
+          releaseDraft: false
+          prerelease: false
+          uploadWorkflowArtifacts: true
+          uploadUpdaterJson: true
+          updaterJsonPreferNsis: true
+      - name: Package and upload the Windows release archive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $version = "${{ github.ref_name }}".TrimStart("v")
+          $archive = "Basalt-Station-$version-windows-x64.zip"
+          Compress-Archive -Path "src-tauri/target/release/bundle/msi/*.msi", "src-tauri/target/release/bundle/nsis/*.exe" -DestinationPath $archive
+          gh release upload "${{ github.ref_name }}" $archive --clobber

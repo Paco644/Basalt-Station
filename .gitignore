@@ -1,0 +1,52 @@
+# Build output
+/target/
+/src-tauri/target/
+/src-tauri/gen/
+/frontend/node_modules/
+/frontend/.next/
+/frontend/out/
+coverage/
+
+# Local runtime data created by the app
+/basalt/
+/engines/
+/.runtime/
+/models/
+*.basalt
+/station-state.json
+/station.db
+/station.db-*
+/src-tauri/station.db
+/src-tauri/station.db-*
+*.sqlite
+*.sqlite3
+*.sqlite-*
+
+# Local benchmark and telemetry data
+/benchmarks/
+*.totals.json
+
+# Agent and tooling scratch. The design specification is tracked intentionally.
+/.agents/*
+!/.agents/DESIGN.md
+.qwen/
+
+# Secrets and logs
+.env*
+!/.env.example
+*.log
+
+# Editor, OS, and test scratch
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.cursor/
+.zed/
+*.tsbuildinfo
+*.profraw
+*.mem
+*.svc
+.pytest_cache/
+__pycache__/
+*.pyc
