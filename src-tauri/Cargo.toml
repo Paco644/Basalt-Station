@@ -1,0 +1,36 @@
+[package]
+name = "basalt-studio"
+version = "0.1.0"
+edition = "2021"
+description = "Windows desktop launcher for the Basalt local inference server"
+license = "MIT"
+readme = "../README.md"
+default-run = "basalt-studio"
+
+[lib]
+name = "basalt_studio_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[[bin]]
+name = "basalt-studio"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "1.2.3"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls", "blocking"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+tauri = { version = "2", features = ["unstable"] }
+rusqlite = { version = "0.41", features = ["bundled", "fallible_uint"] }
+keyring = { version = "3.6.3", default-features = false, features = ["windows-native", "linux-native", "apple-native"] }
+sha2 = "0.10"
+tempfile = "3"
+wait-timeout = "0.2"
+zip = { version = "9.10", default-features = false, features = ["deflate"] }
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }

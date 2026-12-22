@@ -1,0 +1,76 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Basalt Studio",
+  "version": "0.1.0",
+  "identifier": "dev.basalt.studio",
+  "build": {
+    "frontendDist": "../frontend/out",
+    "beforeDevCommand": "bun --cwd frontend run dev",
+    "beforeBuildCommand": "bun --cwd frontend run build",
+    "devUrl": "http://localhost:3000",
+    "windows": {
+      "staticVCRuntime": true
+    }
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "Basalt Studio",
+        "width": 1140,
+        "height": 760,
+        "x": 160,
+        "y": 96,
+        "resizable": true,
+        "decorations": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' https://huggingface.co https://*.huggingface.co https://github.com https://media.githubusercontent.com https://raw.githubusercontent.com https://user-images.githubusercontent.com data:; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost http://127.0.0.1:* ws://127.0.0.1:*; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'; frame-src 'none'",
+      "dangerousDisableAssetCspModification": ["script-src", "style-src"]
+    },
+    "withGlobalTauri": false
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERDMUVCQUUzOURGNjdFREMKUldUY2Z2YWQ0N29lM0hrUDU5RU5VSE83ZlJSWmRIYkZpWnQzM2NzMk5DODc2TEorSDVaRG9kR1AK",
+      "endpoints": [
+        "https://github.com/Paco644/Basalt-Studio/releases/latest/download/latest.json"
+      ]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "DeveloperTool",
+    "copyright": "Copyright (c) 2026 Basalt Studio contributors",
+    "homepage": "https://github.com/jesdga95/basalt",
+    "license": "MIT",
+    "licenseFile": "../LICENSE",
+    "longDescription": "A Windows desktop launcher for the Basalt local inference server, with model management, configuration, and a stats view.",
+    "publisher": "Basalt Studio contributors",
+    "shortDescription": "Desktop launcher for the Basalt inference server",
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico",
+      "icons/icon.png",
+      "icons/icon.icns"
+    ],
+    "windows": {
+      "allowDowngrades": false,
+      "bundleVCRuntime": true,
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "uninstallerIcon": "icons/icon.ico",
+        "sidebarImage": "icons/installer-sidebar.bmp",
+        "installerHooks": "nsis/hooks.nsh",
+        "languages": ["English"],
+        "customLanguageFiles": {
+          "English": "nsis/English.nsh"
+        }
+      }
+    }
+  }
+}

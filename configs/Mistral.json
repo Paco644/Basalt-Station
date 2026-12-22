@@ -1,0 +1,26 @@
+{
+  "engine": {},
+  "models": [
+    {
+      "alias": "mistral",
+      "fit-max-tokens": true,
+      "kv": "fp8",
+      "max-context": 500000,
+      "max-running": 1,
+      "min-p": 0.005,
+      "model": "../models/NemoChonk-Nano-95B-A7B-Uncensored-MXFP4-MTP.basalt",
+      "reasoning-effort": "max",
+      "top-k": 0,
+      "top-p": 1,
+      "vision": "dynamic"
+    }
+  ],
+  "server": {
+    "allowed-host": [
+      "host.docker.internal"
+    ],
+    "host": "127.0.0.1",
+    "port": 8080
+  },
+  "version": 2
+}
