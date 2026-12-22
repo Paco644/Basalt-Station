@@ -46,16 +46,25 @@ cargo tauri dev
 
 `cargo tauri dev` starts the frontend development server through Tauri's `beforeDevCommand`. It watches the Rust backend for changes.
 
-### Build a release
+### Build from source
 
-Run these commands from the repository root:
+Clone the repository and install the frontend dependencies:
 
 ```powershell
-cd src-tauri
+git clone https://github.com/Paco644/Basalt-Station.git
+cd Basalt-Station
+cd frontend
+bun install --frozen-lockfile
+```
+
+Build the Windows application and installers:
+
+```powershell
+cd ../src-tauri
 cargo tauri build
 ```
 
-Next.js exports the frontend statically to `frontend/out`. No Next.js server runs at runtime. The release workflow packages the Windows MSI and setup executable in a ZIP archive.
+Tauri exports the frontend statically to `frontend/out`. No Next.js server runs at runtime. The Windows bundles are written to `src-tauri/target/release/bundle/`, including the NSIS setup executable and MSI. The release workflow packages both installers in a ZIP archive.
 
 Tauri's updater uses signed GitHub Releases. Set `TAURI_SIGNING_PRIVATE_KEY` to the private key file before a local release build. The public key is stored in `src-tauri/tauri.conf.json`. Maintainers keep the private key in the `TAURI_SIGNING_PRIVATE_KEY` GitHub Actions secret and never commit it.
 
