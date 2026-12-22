@@ -100,6 +100,7 @@ pub enum AssetPattern {
     /// `basalt-<tag>-windows-x64.zip`, used by upstream and Basalt-Ada.
     Canonical,
     /// A Windows portable ZIP with a fork-specific name.
+    #[allow(dead_code)]
     WindowsZip,
 }
 
@@ -158,11 +159,9 @@ impl EngineAdapter for AmpereAdapter {
 
     fn source(&self) -> ReleaseSource {
         ReleaseSource {
-            // This portable Windows package contains the server and a
-            // requirements.txt rather than uv.lock.
-            repository: "ildargiv/basalt-3060-12gb",
-            asset_pattern: AssetPattern::WindowsZip,
-            environment: EnvironmentKind::Requirements,
+            repository: "dunkman/Basalt-Ampere",
+            asset_pattern: AssetPattern::Canonical,
+            environment: EnvironmentKind::UvSync,
         }
     }
 }
@@ -181,10 +180,15 @@ pub fn adapter_for_variant(variant: EngineVariant) -> Option<Box<dyn EngineAdapt
         .find(|adapter| adapter.variant() == variant)
 }
 
+pub const LEGACY_AMPERE_REPOSITORY: &str = "ildargiv/basalt-3060-12gb";
+
 pub fn adapter_for_repository(repository: &str) -> Option<Box<dyn EngineAdapter>> {
-    adapters()
-        .into_iter()
-        .find(|adapter| adapter.source().repository == repository)
+    adapters().into_iter().find(|adapter| {
+        let source = adapter.source();
+        source.repository == repository
+            || (adapter.variant() == EngineVariant::Ampere
+                && repository == LEGACY_AMPERE_REPOSITORY)
+    })
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -583,7 +587,10 @@ mod tests {
             .any(|source| source.repository == "KurrynDev13/Basalt-Ada"));
         assert!(sources
             .iter()
-            .any(|source| source.repository == "ildargiv/basalt-3060-12gb"));
+            .any(|source| source.repository == "dunkman/Basalt-Ampere"));
+        let legacy = adapter_for_repository(LEGACY_AMPERE_REPOSITORY).expect("legacy Ampere");
+        assert_eq!(legacy.variant(), EngineVariant::Ampere);
+        assert_eq!(legacy.source().repository, "dunkman/Basalt-Ampere");
     }
 
     #[test]

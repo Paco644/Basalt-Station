@@ -32,7 +32,11 @@ import Options, { AppSettings, DEFAULT_SETTINGS } from "@/components/options";
 import ConfigForm from "@/components/config-form";
 import Configs from "@/components/configs";
 import type { Capabilities, Pack, Preset } from "@/lib/config-types";
-import { engineWindowTitle, type EngineInfo } from "@/lib/engine-types";
+import {
+  engineWindowTitle,
+  type EngineInfo,
+  type EngineInstall,
+} from "@/lib/engine-types";
 import { cn } from "@/lib/utils";
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import {
@@ -74,12 +78,7 @@ import {
   FieldGroup,
   FieldLabel,
 } from "@/components/ui/field";
-import { CircularProgress } from "@/components/ui/circular-progress";
-import {
-  Progress,
-  ProgressLabel,
-  ProgressValue,
-} from "@/components/ui/progress";
+import { ProgressDialog } from "@/components/progress-dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -121,6 +120,7 @@ interface InitialState {
   packs: Pack[];
   installed_version: string;
   engine: EngineInfo;
+  engine_installs: EngineInstall[];
   basalt_installed: boolean;
   running: boolean;
   models_dir: string;
@@ -167,7 +167,6 @@ export default function Page() {
     pid: null,
     installed_version: "",
   });
-  const [basaltInstalled, setBasaltInstalled] = useState<boolean | null>(null);
   const [engineInfo, setEngineInfo] = useState<EngineInfo | null>(null);
   const [setupOpen, setSetupOpen] = useState(false);
   const [setupPhase, setSetupPhase] = useState<"idle" | "downloading" | "error">(
@@ -205,68 +204,19 @@ export default function Page() {
   const [initializationLabel, setInitializationLabel] = useState("Loading…");
   const [initializationProgress, setInitializationProgress] = useState(0);
   const [initializationError, setInitializationError] = useState<string | null>(null);
-  const [initializationComplete, setInitializationComplete] = useState(false);
   const initializationRunning = useRef(false);
   const initializationDone = useRef(false);
+  const startupStationUpdateChecked = useRef(false);
 
-  // Tauri's built-in updater verifies signed GitHub Releases manifests. Check
-  // after setup and hourly; dismissing a version keeps it hidden for this session.
-  useEffect(() => {
-    if (
-      !isTauri() ||
-      !initializationComplete ||
-      basaltInstalled !== true ||
-      !settingsReady ||
-      !savedSettings.check_for_updates_on_startup
-    ) {
-      return;
-    }
-    let cancelled = false;
-    const checkForStationUpdate = async () => {
-      try {
-        const update = await check();
-        if (cancelled || !update || update.version === dismissedUpdateTag.current) {
-          if (update && !cancelled) void update.close().catch(() => {});
-          return;
-        }
-        setUpdatePhase("idle");
-        setUpdateError(null);
-        setStationUpdate((current) => {
-          if (current) void current.close().catch(() => {});
-          return update;
-        });
-      } catch {
-        // Update checks are optional; the app remains usable offline.
-      }
-    };
-    void checkForStationUpdate();
-    const id = setInterval(() => void checkForStationUpdate(), 60 * 60 * 1000);
-    return () => {
-      cancelled = true;
-      clearInterval(id);
-    };
-  }, [basaltInstalled, initializationComplete, savedSettings.check_for_updates_on_startup, settingsReady]);
-
-  const dismissStationUpdate = () => {
-    if (stationUpdate) {
-      dismissedUpdateTag.current = stationUpdate.version;
-      void stationUpdate.close().catch(() => {});
-    }
-    setStationUpdate(null);
-    setUpdatePhase("idle");
-    setUpdateError(null);
-    setUpdateProgress(null);
-  };
-
-  const applyStationUpdate = async () => {
-    if (!stationUpdate) return;
+  const applyStationUpdate = useCallback(async (update: Update | null) => {
+    if (!update) return;
     setUpdatePhase("updating");
     setUpdateError(null);
     setUpdateProgress({ text: "Downloading update…", pct: 0 });
     let downloaded = 0;
     let contentLength = 0;
     try {
-      await stationUpdate.downloadAndInstall((event) => {
+      await update.downloadAndInstall((event) => {
         if (event.event === "Started") {
           contentLength = event.data.contentLength ?? 0;
           setUpdateProgress({ text: "Downloading update…", pct: 0 });
@@ -286,7 +236,38 @@ export default function Page() {
       setUpdateError(String(e));
       setUpdatePhase("error");
     }
-  };
+  }, []);
+
+  // The startup check runs at the beginning of initialize, before Basalt setup.
+  // Hourly checks are independent of engine installation and initialization.
+  const checkForStationUpdate = useCallback(async (): Promise<Update | null> => {
+    if (!isTauri()) return null;
+    try {
+      const update = await check();
+      if (!update || update.version === dismissedUpdateTag.current) {
+        if (update) void update.close().catch(() => {});
+        return null;
+      }
+      setUpdatePhase("idle");
+      setUpdateError(null);
+      setStationUpdate((current) => {
+        if (current) void current.close().catch(() => {});
+        return update;
+      });
+      return update;
+    } catch {
+      // Update checks are optional; the app remains usable offline.
+      return null;
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri() || !settingsReady || !savedSettings.check_for_updates_on_startup) {
+      return;
+    }
+    const id = setInterval(() => void checkForStationUpdate(), 60 * 60 * 1000);
+    return () => clearInterval(id);
+  }, [checkForStationUpdate, savedSettings.check_for_updates_on_startup, settingsReady]);
 
   useEffect(() => {
     if (!isTauri()) return;
@@ -332,7 +313,7 @@ export default function Page() {
       return;
     }
     initializationRunning.current = true;
-    setInitializationOpen(true);
+    setInitializationOpen(false);
     setInitializationError(null);
     setInitializationProgress(0);
     setInitializationLabel("Loading saved configurations…");
@@ -341,6 +322,17 @@ export default function Page() {
       setInitializationProgress(progress);
     };
     try {
+      if (
+        savedSettings.check_for_updates_on_startup &&
+        !startupStationUpdateChecked.current
+      ) {
+        startupStationUpdateChecked.current = true;
+        const updateAvailable = await checkForStationUpdate();
+        if (updateAvailable) {
+          return;
+        }
+      }
+      setInitializationOpen(true);
       const init = await invoke<InitialState>("get_initial_state");
       setPresets(init.presets);
       setPacks(init.packs);
@@ -350,7 +342,6 @@ export default function Page() {
         pid: null,
         installed_version: init.installed_version,
       });
-      setBasaltInstalled(init.basalt_installed);
       setEngineInfo(init.engine);
       setSetupOpen(!init.basalt_installed);
       if (!init.basalt_installed) {
@@ -445,7 +436,6 @@ export default function Page() {
       setPreset(first);
       step("Ready", 100);
       initializationDone.current = true;
-      setInitializationComplete(true);
       setInitializationOpen(false);
     } catch (e) {
       setInitializationError(String(e));
@@ -453,9 +443,25 @@ export default function Page() {
       initializationRunning.current = false;
     }
   }, [
+    checkForStationUpdate,
     savedSettings.auto_update_models_on_startup,
     savedSettings.browser_sort,
+    savedSettings.check_for_updates_on_startup,
   ]);
+
+  const dismissStationUpdate = () => {
+    if (stationUpdate) {
+      dismissedUpdateTag.current = stationUpdate.version;
+      void stationUpdate.close().catch(() => {});
+    }
+    setStationUpdate(null);
+    setUpdatePhase("idle");
+    setUpdateError(null);
+    setUpdateProgress(null);
+    if (!initializationDone.current) {
+      void initialize();
+    }
+  };
 
   const setupBasalt = async () => {
     if (setupRunning.current) return;
@@ -466,7 +472,6 @@ export default function Page() {
       await invoke("setup_basalt");
       const engine = await invoke<EngineInfo>("get_engine_info").catch(() => null);
       if (engine) setEngineInfo(engine);
-      setBasaltInstalled(true);
       setSetupOpen(false);
       setSetupPhase("idle");
       await initialize();
@@ -904,14 +909,6 @@ export default function Page() {
             </BreadcrumbList>
           </Breadcrumb>
           <div className="ml-auto flex shrink-0 items-center gap-3">
-            {engineInfo && (
-              <span
-                className="hidden whitespace-nowrap text-xs text-muted-foreground sm:inline"
-                aria-label="Current Basalt release"
-              >
-                Current Release: {engineInfo.version || "Not installed"}
-              </span>
-            )}
             {view === "serve" && status.running && (
               <Button
                 variant="destructive"
@@ -1168,135 +1165,95 @@ export default function Page() {
 
       </SidebarInset>
 
-      <AlertDialog
+      <ProgressDialog
         open={initializationOpen}
         onOpenChange={() => {
           // Initialization cannot be dismissed until it finishes or reports an error.
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Initializing Basalt Station</AlertDialogTitle>
-          </AlertDialogHeader>
-          <div className="flex flex-col items-center gap-3 py-2">
-            <CircularProgress value={initializationProgress} />
-            <p className="text-sm text-muted-foreground" aria-live="polite">
-              {initializationLabel}
-            </p>
-          </div>
-          {initializationError ? (
-            <>
-              <p className="text-sm text-destructive" role="alert">
-                {initializationError}
-              </p>
-              <AlertDialogFooter>
-                <AlertDialogAction
-                  onClick={(event) => {
-                    event.preventDefault();
-                    void initialize();
-                  }}
-                >
-                  Retry
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </>
-          ) : null}
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Initializing Basalt Station"
+        showProgress
+        variant="circular"
+        value={initializationProgress}
+        label={initializationLabel}
+        progressAriaLabel="Initialization progress"
+        error={initializationError}
+        actions={
+          initializationError ? (
+            <AlertDialogAction
+              onClick={(event) => {
+                event.preventDefault();
+                void initialize();
+              }}
+            >
+              Retry
+            </AlertDialogAction>
+          ) : null
+        }
+      />
 
-      <AlertDialog
+      <ProgressDialog
         open={setupOpen}
         onOpenChange={() => {
           // Escape and outside clicks cannot dismiss mandatory setup.
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Install Basalt</AlertDialogTitle>
-            <AlertDialogDescription>
-              Install the Basalt engine and its portable Python runtime. Everything
-              stays inside Basalt Station; no system-wide installation is needed.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {setupPhase === "downloading" ? (
-            <div className="flex flex-col gap-2 py-2">
-              <Progress value={progress?.pct ?? 0}>
-                <ProgressLabel className="text-sm">
-                  {progress?.text ?? "Downloading Basalt…"}
-                </ProgressLabel>
-                <ProgressValue className="text-sm" />
-              </Progress>
-            </div>
-          ) : setupPhase === "error" ? (
-            <p className="text-sm text-destructive" role="alert">
-              {setupError}
-            </p>
-          ) : null}
-          {setupPhase !== "downloading" && (
-            <AlertDialogFooter>
-              <AlertDialogAction
-                onClick={(e) => {
-                  e.preventDefault();
-                  void setupBasalt();
-                }}
-              >
-                {setupPhase === "error" ? "Try again" : "Install Basalt"}
-              </AlertDialogAction>
-            </AlertDialogFooter>
-          )}
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Install Basalt"
+        description="Install the Basalt engine and its portable Python runtime. Everything stays inside Basalt Station; no system-wide installation is needed."
+        showProgress={setupPhase === "downloading"}
+        variant="bar"
+        value={progress?.pct ?? 0}
+        label={progress?.text ?? "Downloading Basalt…"}
+        error={setupPhase === "error" ? setupError : null}
+        actions={
+          setupPhase !== "downloading" ? (
+            <AlertDialogAction
+              onClick={(event) => {
+                event.preventDefault();
+                void setupBasalt();
+              }}
+            >
+              {setupPhase === "error" ? "Try again" : "Install Basalt"}
+            </AlertDialogAction>
+          ) : null
+        }
+      />
 
-      <AlertDialog
+      <ProgressDialog
         open={!!stationUpdate}
         onOpenChange={(open) => {
           if (!open && updatePhase !== "updating") dismissStationUpdate();
         }}
-      >
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>Update available</AlertDialogTitle>
-            <AlertDialogDescription>
-              {stationUpdate &&
-                `Basalt Station ${stationUpdate.version} is available. `}
-              Install the signed update from GitHub Releases? Your models and
-              configs are kept.
-            </AlertDialogDescription>
-          </AlertDialogHeader>
-          {updatePhase === "updating" ? (
-            <div className="flex flex-col gap-2 py-2">
-              <Progress value={updateProgress?.pct ?? 0}>
-                <ProgressLabel className="text-sm">
-                  {updateProgress?.text ?? "Updating Basalt Station…"}
-                </ProgressLabel>
-                <ProgressValue className="text-sm" />
-              </Progress>
-            </div>
-          ) : updatePhase === "error" ? (
-            <p className="text-sm text-destructive">{updateError}</p>
-          ) : null}
-          <AlertDialogFooter>
-            {updatePhase === "updating" ? null : updatePhase === "error" ? (
-              <AlertDialogAction onClick={dismissStationUpdate}>Close</AlertDialogAction>
-            ) : (
-              <>
-                <AlertDialogCancel onClick={dismissStationUpdate}>
-                  Later
-                </AlertDialogCancel>
-                <AlertDialogAction
-                  onClick={(e) => {
-                    // Keep the dialog open while the updater downloads.
-                    e.preventDefault();
-                    void applyStationUpdate();
-                  }}
-                >
-                  Install update
-                </AlertDialogAction>
-              </>
-            )}
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+        title="Update available"
+        description={
+          stationUpdate
+            ? `Basalt Station ${stationUpdate.version} is available. Install the signed update from GitHub Releases? Your models and configs are kept.`
+            : undefined
+        }
+        showProgress={updatePhase === "updating"}
+        variant="bar"
+        value={updateProgress?.pct ?? 0}
+        label={updateProgress?.text ?? "Updating Basalt Station…"}
+        error={updatePhase === "error" ? updateError : null}
+        actions={
+          updatePhase === "updating" ? null : updatePhase === "error" ? (
+            <AlertDialogAction onClick={dismissStationUpdate}>Close</AlertDialogAction>
+          ) : (
+            <>
+              <AlertDialogCancel onClick={dismissStationUpdate}>
+                Later
+              </AlertDialogCancel>
+              <AlertDialogAction
+                onClick={(event) => {
+                  // Keep the dialog open while the updater downloads.
+                  event.preventDefault();
+                  void applyStationUpdate(stationUpdate);
+                }}
+              >
+                Install update
+              </AlertDialogAction>
+            </>
+          )
+        }
+      />
 
     </SidebarProvider>
   );

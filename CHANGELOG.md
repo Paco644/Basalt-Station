@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.2.0] 2026-12-22
+
+### Added
+- The database tracks installed Basalt releases separately for Ampere, Blackwell, and Ada.
+- Engine information is cached briefly to avoid repeating GPU and executable detection on every startup.
+
+### Fixed
+- Ampere uses the official `dunkman/Basalt-Ampere` releases, including `v0.10.0-ampere.1`.
+- Windows-created ZIP paths with backslash separators are accepted without weakening traversal checks.
+- Signed station update checks run before first-run Basalt setup, even when Basalt is not installed.
+- The Serve header no longer repeats the current release. The app title retains the architecture and version.
+
 ## [0.1.0] 2026-12-22
 
 ### Added

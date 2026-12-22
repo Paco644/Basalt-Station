@@ -209,20 +209,20 @@ fn ensure_requirements_venv(basalt_dir: &Path, uv: &Path, buf: LogBuf) -> std::i
 }
 
 /// Validate a ZIP entry before joining it to the extraction directory.
-/// ZIP names always use `/`; rejecting backslashes also covers Windows
-/// drive/UNC paths and alternate-data-stream syntax.
+/// ZIP names normally use `/`. Some Windows tools write `\`, so normalize
+/// both separators before applying the same traversal and path checks.
 fn safe_archive_path(name: &str) -> std::io::Result<PathBuf> {
+    let normalized = name.replace('\\', "/");
     if name.is_empty()
         || name.contains('\0')
-        || name.contains('\\')
-        || name.contains(':')
-        || name.starts_with('/')
+        || normalized.contains(':')
+        || normalized.starts_with('/')
     {
         return Err(std::io::Error::other(format!(
             "unsafe archive path: {name}"
         )));
     }
-    let without_trailing_slash = name.strip_suffix('/').unwrap_or(name);
+    let without_trailing_slash = normalized.strip_suffix('/').unwrap_or(&normalized);
     if without_trailing_slash.is_empty()
         || without_trailing_slash
             .split('/')
@@ -232,7 +232,7 @@ fn safe_archive_path(name: &str) -> std::io::Result<PathBuf> {
             "unsafe archive path: {name}"
         )));
     }
-    let path = Path::new(name);
+    let path = Path::new(&normalized);
     if path
         .components()
         .any(|component| !matches!(component, std::path::Component::Normal(_)))
@@ -358,14 +358,32 @@ mod tests {
         assert!(error.to_string().contains("unsafe archive path"));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn extract_release_reads_windows_separator_archive() {
+        let temp = tempfile::tempdir().unwrap();
+        let archive = temp.path().join("release.zip");
+        write_archive(&archive, &[("basalt-test\\bin\\basalt.exe", b"test")]);
+        let destination = temp.path().join("installed");
+        super::extract_release(&archive, &destination, super::new_log_buf()).unwrap();
+        assert_eq!(
+            std::fs::read(destination.join("bin/basalt.exe")).unwrap(),
+            b"test"
+        );
+    }
+
     #[test]
     fn archive_paths_reject_traversal_and_windows_prefixes() {
         for name in [
             "../escape",
             "/tmp/escape",
             "C:/escape",
-            "folder\\escape",
+            "..\\escape",
+            "\\tmp\\escape",
+            "C:\\escape",
+            "folder\\\\escape",
             "folder/../../escape",
+            "folder\\..\\escape",
             "folder/./file",
         ] {
             assert!(safe_archive_path(name).is_err(), "accepted {name}");
@@ -373,6 +391,18 @@ mod tests {
         assert_eq!(
             safe_archive_path("basalt/bin/basalt.exe").unwrap(),
             Path::new("basalt/bin/basalt.exe")
+        );
+    }
+
+    #[test]
+    fn archive_paths_accept_windows_separators() {
+        assert_eq!(
+            safe_archive_path("basalt-0.6.2-sm86-win64\\requirements.txt").unwrap(),
+            Path::new("basalt-0.6.2-sm86-win64/requirements.txt")
+        );
+        assert_eq!(
+            safe_archive_path("basalt-v0.10.0-ampere.1-windows-x64/bin/basalt.exe").unwrap(),
+            Path::new("basalt-v0.10.0-ampere.1-windows-x64/bin/basalt.exe")
         );
     }
 }

@@ -6,6 +6,7 @@
 
 use crate::{engine, install, models, params, presets, release, server};
 use serde::Serialize;
+use std::path::Path;
 use std::process::Child;
 use std::sync::{Arc, Mutex};
 use tauri::{LogicalPosition, LogicalSize, Manager, WebviewUrl};
@@ -54,15 +55,94 @@ fn basalt_ready() -> bool {
     dir.join("bin").join("basalt.exe").is_file() && dir.join(".venv").join("pyvenv.cfg").is_file()
 }
 
-fn installed_version() -> Result<String, String> {
+fn installed_version_from_state() -> Result<String, String> {
     Ok(release::load_state()
         .map_err(|error| error.to_string())?
         .basalt_version)
 }
 
+fn installed_version() -> Result<String, String> {
+    let saved = release::load_state().map_err(|error| error.to_string())?;
+    let variant = if saved.basalt_variant.is_empty() {
+        engine::EngineVariant::from_tag(&saved.basalt_version).as_str()
+    } else {
+        saved.basalt_variant.as_str()
+    };
+    if let Ok(conn) = crate::db::open() {
+        if let Some(record) = crate::db::engine_install_get(&conn, variant) {
+            return Ok(record.version);
+        }
+        if !saved.basalt_version.is_empty() && variant != "unknown" {
+            let _ = crate::db::engine_install_upsert(
+                &conn,
+                variant,
+                &saved.basalt_version,
+                &saved.basalt_repo,
+                &saved.basalt_environment,
+                &saved.basalt_asset,
+            );
+            if let Some(record) = crate::db::engine_install_get(&conn, variant) {
+                return Ok(record.version);
+            }
+        }
+    }
+    Ok(saved.basalt_version)
+}
+
+const ENGINE_INFO_CACHE_SECS: u64 = 300;
+
+fn cached_engine_info() -> Option<engine::EngineInfo> {
+    let expected_version = installed_version().ok()?;
+    let conn = crate::db::open().ok()?;
+    let value = crate::db::cache_get(&conn, "engine", "active", ENGINE_INFO_CACHE_SECS)?;
+    let info: engine::EngineInfo = serde_json::from_value(value).ok()?;
+    if !expected_version.is_empty() && info.version != expected_version {
+        return None;
+    }
+    Some(info)
+}
+
+fn detect_and_cache_engine_info(directory: &Path, fallback: String) -> engine::EngineInfo {
+    let info = engine::detect_engine_info(directory, &fallback);
+    if !info.version.is_empty() || info.gpu_architecture != engine::EngineVariant::Unknown {
+        if let Ok(conn) = crate::db::open() {
+            if let Ok(value) = serde_json::to_value(&info) {
+                crate::db::cache_put_best_effort(&conn, "engine", "active", &value);
+            }
+        }
+    }
+    info
+}
+
+fn invalidate_engine_cache() {
+    if let Ok(conn) = crate::db::open() {
+        let _ = conn.execute(
+            "DELETE FROM hf_cache WHERE kind = 'engine' AND key = 'active'",
+            [],
+        );
+    }
+}
+
+fn record_engine_install(target: &release::ReleaseTarget) {
+    if let Ok(conn) = crate::db::open() {
+        let _ = crate::db::engine_install_upsert(
+            &conn,
+            target.variant.as_str(),
+            &target.tag,
+            &target.repository,
+            target.environment.as_str(),
+            &target.asset_name,
+        );
+    }
+}
+
 fn refresh_engine_info(state: &AppState) -> Result<engine::EngineInfo, String> {
+    if let Some(info) = cached_engine_info() {
+        *crate::sync::lock(&state.engine_info)? = Some(info.clone());
+        return Ok(info);
+    }
     let fallback = installed_version().unwrap_or_default();
-    let info = engine::detect_engine_info(&presets::basalt_dir(), &fallback);
+    let info = detect_and_cache_engine_info(&presets::basalt_dir(), fallback);
     *crate::sync::lock(&state.engine_info)? = Some(info.clone());
     Ok(info)
 }
@@ -78,10 +158,15 @@ pub async fn get_engine_info(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
 ) -> Result<engine::EngineInfo, String> {
+    if let Some(info) = cached_engine_info() {
+        *crate::sync::lock(&state.engine_info)? = Some(info.clone());
+        update_window_title(&app, &info);
+        return Ok(info);
+    }
     let directory = presets::basalt_dir();
     let fallback = installed_version().unwrap_or_default();
     let info =
-        tokio::task::spawn_blocking(move || engine::detect_engine_info(&directory, &fallback))
+        tokio::task::spawn_blocking(move || detect_and_cache_engine_info(&directory, fallback))
             .await
             .map_err(|error| error.to_string())?;
     *crate::sync::lock(&state.engine_info)? = Some(info.clone());
@@ -124,6 +209,8 @@ pub struct InitialState {
     pub packs: Vec<models::PackInfo>,
     pub installed_version: String,
     pub engine: engine::EngineInfo,
+    /// Last installed release for each engine architecture.
+    pub engine_installs: Vec<crate::db::EngineInstallRecord>,
     pub basalt_installed: bool,
     pub running: bool,
     /// Where `packs` was scanned from (shown when the list is empty).
@@ -140,12 +227,17 @@ pub fn get_initial_state(
 ) -> Result<InitialState, String> {
     refresh_child(&state)?;
     let engine_info = refresh_engine_info(&state)?;
+    let engine_installs = crate::db::open()
+        .ok()
+        .and_then(|conn| crate::db::engine_installs(&conn).ok())
+        .unwrap_or_default();
     update_window_title(&app, &engine_info);
     Ok(InitialState {
         presets: presets::load_presets(),
         packs: models::scan_cached(&presets::models_dir(), false),
         installed_version: installed_version()?,
         engine: engine_info,
+        engine_installs,
         basalt_installed: basalt_ready(),
         running: crate::sync::lock(&state.child)?.is_some(),
         models_dir: presets::models_dir().display().to_string(),
@@ -381,7 +473,7 @@ pub fn get_status(state: tauri::State<AppState>) -> Result<Status, String> {
     Ok(Status {
         running: child.is_some(),
         pid: child.as_ref().map(|c| c.id()),
-        installed_version: installed_version()?,
+        installed_version: installed_version_from_state()?,
     })
 }
 
@@ -437,6 +529,8 @@ async fn install_basalt_release(
     .map_err(|e| e.to_string())?
     .map_err(|e| e.to_string())?;
     release::save_state(&release::state_for_target(&target)).map_err(|error| error.to_string())?;
+    record_engine_install(&target);
+    invalidate_engine_cache();
     *crate::sync::lock(&progress)? = None;
     Ok(tag)
 }

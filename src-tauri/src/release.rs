@@ -485,21 +485,28 @@ mod tests {
     }
 
     #[test]
-    fn portable_windows_assets_are_supported() {
-        let source = source_for_variant(EngineVariant::Ampere);
+    fn legacy_ampere_update_uses_the_official_windows_archive() {
+        let source = source_for_repository(crate::engine::LEGACY_AMPERE_REPOSITORY).unwrap();
         let digest = "sha256:0000000000000000000000000000000000000000000000000000000000000001";
         let value = serde_json::json!({
-            "tag_name": "v0.6.2-sm86-win64-r2",
+            "tag_name": "v0.10.0-ampere.1",
             "assets": [{
-                "name": "basalt-0.6.2-sm86-win64-portable.zip",
-                "browser_download_url": "https://github.com/ildargiv/basalt-3060-12gb/releases/download/v0.6.2-sm86-win64-r2/basalt-0.6.2-sm86-win64-portable.zip",
+                "name": "basalt-v0.10.0-ampere.1-windows-x64.zip",
+                "browser_download_url": "https://github.com/dunkman/Basalt-Ampere/releases/download/v0.10.0-ampere.1/basalt-v0.10.0-ampere.1-windows-x64.zip",
                 "digest": digest
             }]
         });
-        let target =
-            update_from_release_json_for_source(&value, source, EngineVariant::Ampere, "").unwrap();
-        assert_eq!(target.environment, EnvironmentKind::Requirements);
+        let target = update_from_release_json_for_source(
+            &value,
+            source,
+            EngineVariant::Ampere,
+            "v0.6.2-sm86-win64-r2",
+        )
+        .unwrap();
+        assert_eq!(target.environment, EnvironmentKind::UvSync);
         assert_eq!(target.variant, EngineVariant::Ampere);
+        assert_eq!(target.repository, "dunkman/Basalt-Ampere");
+        assert_eq!(target.tag, "v0.10.0-ampere.1");
     }
 
     #[test]

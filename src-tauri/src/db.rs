@@ -16,7 +16,7 @@ use rusqlite::{params, Connection};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 pub fn db_path() -> PathBuf {
     presets::repo_root().join("station.db")
@@ -70,6 +70,14 @@ fn init(conn: &Connection) -> rusqlite::Result<()> {
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
+        CREATE TABLE IF NOT EXISTS engine_installs (
+            variant TEXT PRIMARY KEY,
+            version TEXT NOT NULL,
+            repository TEXT NOT NULL DEFAULT '',
+            environment TEXT NOT NULL DEFAULT '',
+            asset TEXT NOT NULL DEFAULT '',
+            updated_at INTEGER NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS stats_snapshots (
             ts INTEGER PRIMARY KEY,
             decode_delta INTEGER NOT NULL DEFAULT 0,
@@ -100,13 +108,16 @@ fn init(conn: &Connection) -> rusqlite::Result<()> {
     }
     let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version < SCHEMA_VERSION {
-        conn.execute("PRAGMA user_version = 1", [])?;
+        conn.execute("PRAGMA user_version = 2", [])?;
     }
-    conn.execute(
-        "INSERT INTO meta (key, value) VALUES ('app_version', ?1)
-         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-        params![env!("CARGO_PKG_VERSION")],
-    )?;
+    let app_version = env!("CARGO_PKG_VERSION");
+    if meta_get(conn, "app_version").as_deref() != Some(app_version) {
+        conn.execute(
+            "INSERT INTO meta (key, value) VALUES ('app_version', ?1)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![app_version],
+        )?;
+    }
     Ok(())
 }
 
@@ -124,6 +135,74 @@ pub fn meta_set(conn: &Connection, key: &str, value: &str) -> rusqlite::Result<(
         params![key, value],
     )?;
     Ok(())
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+pub struct EngineInstallRecord {
+    pub variant: String,
+    pub version: String,
+    pub repository: String,
+    pub environment: String,
+    pub asset: String,
+    pub updated_at: u64,
+}
+
+pub fn engine_install_upsert(
+    conn: &Connection,
+    variant: &str,
+    version: &str,
+    repository: &str,
+    environment: &str,
+    asset: &str,
+) -> rusqlite::Result<()> {
+    conn.execute(
+        "INSERT INTO engine_installs
+            (variant, version, repository, environment, asset, updated_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT(variant) DO UPDATE SET
+            version = excluded.version, repository = excluded.repository,
+            environment = excluded.environment, asset = excluded.asset,
+            updated_at = excluded.updated_at",
+        params![variant, version, repository, environment, asset, now_unix()],
+    )?;
+    Ok(())
+}
+
+pub fn engine_install_get(conn: &Connection, variant: &str) -> Option<EngineInstallRecord> {
+    conn.query_row(
+        "SELECT variant, version, repository, environment, asset, updated_at
+         FROM engine_installs WHERE variant = ?1",
+        params![variant],
+        |row| {
+            Ok(EngineInstallRecord {
+                variant: row.get(0)?,
+                version: row.get(1)?,
+                repository: row.get(2)?,
+                environment: row.get(3)?,
+                asset: row.get(4)?,
+                updated_at: row.get(5)?,
+            })
+        },
+    )
+    .ok()
+}
+
+pub fn engine_installs(conn: &Connection) -> rusqlite::Result<Vec<EngineInstallRecord>> {
+    let mut statement = conn.prepare(
+        "SELECT variant, version, repository, environment, asset, updated_at
+         FROM engine_installs ORDER BY variant",
+    )?;
+    let rows = statement.query_map([], |row| {
+        Ok(EngineInstallRecord {
+            variant: row.get(0)?,
+            version: row.get(1)?,
+            repository: row.get(2)?,
+            environment: row.get(3)?,
+            asset: row.get(4)?,
+            updated_at: row.get(5)?,
+        })
+    })?;
+    rows.collect()
 }
 
 /// Cached JSON for (kind, key) if present and younger than `max_age_secs`.
@@ -405,6 +484,57 @@ mod tests {
         assert_eq!(meta_get(&conn, "k").as_deref(), Some("v1"));
         meta_set(&conn, "k", "v2").unwrap();
         assert_eq!(meta_get(&conn, "k").as_deref(), Some("v2"));
+    }
+
+    #[test]
+    fn engine_installs_are_tracked_per_architecture() {
+        let conn = mem_conn();
+        engine_install_upsert(
+            &conn,
+            "ampere",
+            "v0.10.0-ampere.1",
+            "dunkman/Basalt-Ampere",
+            "uv_sync",
+            "ampere.zip",
+        )
+        .unwrap();
+        engine_install_upsert(
+            &conn,
+            "blackwell",
+            "v0.10.0",
+            "jesdga95/basalt",
+            "uv_sync",
+            "blackwell.zip",
+        )
+        .unwrap();
+        engine_install_upsert(
+            &conn,
+            "ada",
+            "v0.10.0-ada.2",
+            "KurrynDev13/Basalt-Ada",
+            "uv_sync",
+            "ada.zip",
+        )
+        .unwrap();
+        assert_eq!(
+            engine_install_get(&conn, "ampere").unwrap().version,
+            "v0.10.0-ampere.1"
+        );
+        assert_eq!(engine_installs(&conn).unwrap().len(), 3);
+        engine_install_upsert(
+            &conn,
+            "ampere",
+            "v0.10.0-ampere.2",
+            "dunkman/Basalt-Ampere",
+            "uv_sync",
+            "ampere-2.zip",
+        )
+        .unwrap();
+        assert_eq!(engine_installs(&conn).unwrap().len(), 3);
+        assert_eq!(
+            engine_install_get(&conn, "ampere").unwrap().version,
+            "v0.10.0-ampere.2"
+        );
     }
 
     #[test]

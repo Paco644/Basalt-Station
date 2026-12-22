@@ -8,6 +8,15 @@ export interface GpuDevice {
   vram_mb: number | null;
 }
 
+export interface EngineInstall {
+  variant: EngineVariant;
+  version: string;
+  repository: string;
+  environment: string;
+  asset: string;
+  updated_at: number;
+}
+
 export interface EngineInfo {
   version: string;
   engine_variant: EngineVariant;
