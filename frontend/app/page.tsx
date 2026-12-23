@@ -94,6 +94,7 @@ interface InitialState {
   engine: EngineInfo;
   engine_installs: EngineInstall[];
   basalt_installed: boolean;
+  cuda_installed: boolean;
   running: boolean;
   port: number | null;
   models_dir: string;
@@ -315,8 +316,12 @@ export default function Page() {
       });
       setRunningPort(init.running ? (init.port ?? null) : null);
       setEngineInfo(init.engine);
-      setSetupOpen(!init.basalt_installed);
-      if (!init.basalt_installed) {
+      // The setup popup must also appear when the engine is already
+      // installed but the CUDA Toolkit (cuBLAS 13) is missing, otherwise
+      // setup_basalt never runs and `basalt serve` fails at first start.
+      const needsSetup = !init.basalt_installed || !init.cuda_installed;
+      setSetupOpen(needsSetup);
+      if (needsSetup) {
         return;
       }
 
@@ -1006,7 +1011,7 @@ export default function Page() {
           // Escape and outside clicks cannot dismiss mandatory setup.
         }}
         title="Install Basalt"
-        description="Basalt Studio installs the engine and portable Python runtime in its own folder. No system-wide installation is needed."
+        description="Basalt Studio installs the engine, the CUDA 13 Toolkit (cuBLAS) and portable Python runtime in its own folder. No system-wide installation is needed."
         showProgress={setupPhase === "downloading"}
         variant="bar"
         value={progress?.pct ?? 0}

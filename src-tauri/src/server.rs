@@ -1,5 +1,8 @@
 use crate::install::{spawn_logged, LogBuf};
-use crate::{engine, models, params, presets::Preset};
+use crate::{
+    engine, models, params,
+    presets::{self, Preset},
+};
 use std::path::{Path, PathBuf};
 use std::process::Child;
 
@@ -9,7 +12,12 @@ use std::process::Child;
 /// own defaults apply elsewhere. Unknown keys the user typed into the JSON
 /// editor are merged verbatim last.
 pub fn build_config(p: &Preset, pack: Option<&models::PackInfo>) -> serde_json::Value {
-    build_config_with_manifest(p, pack, &engine::CapabilityManifest::default())
+    build_config_with_manifest(
+        p,
+        pack,
+        &engine::CapabilityManifest::default(),
+        &presets::basalt_dir(),
+    )
 }
 
 pub fn build_config_for_engine(
@@ -18,13 +26,14 @@ pub fn build_config_for_engine(
     basalt_dir: &Path,
 ) -> serde_json::Value {
     let manifest = engine::capability_manifest_for(basalt_dir);
-    build_config_with_manifest(p, pack, &manifest)
+    build_config_with_manifest(p, pack, &manifest, basalt_dir)
 }
 
 fn build_config_with_manifest(
     p: &Preset,
     pack: Option<&models::PackInfo>,
     manifest: &engine::CapabilityManifest,
+    basalt_dir: &Path,
 ) -> serde_json::Value {
     let arch = pack.and_then(|p| p.arch.as_deref());
     let protocol = pack.and_then(|p| p.chat_protocol.as_deref());
@@ -35,10 +44,13 @@ fn build_config_with_manifest(
 
     let mut model = serde_json::Map::new();
     model.insert("alias".into(), serde_json::json!(p.alias));
-    // serve runs with cwd = <root>/basalt; packs live in <root>/models
+    // serve runs with cwd = basalt_dir, and packs live in <root>/models.
+    // The old hard-coded "../models/" only worked for the legacy
+    // <root>/basalt layout; engines live one level deeper
+    // (<root>/engines/<variant>), so it resolved to engines/models/.
     model.insert(
         "model".into(),
-        serde_json::json!(format!("../models/{}", p.model)),
+        serde_json::json!(model_path_for(basalt_dir, &p.model)),
     );
     model.insert("max-context".into(), serde_json::json!(p.max_context));
     if caps.max_running && manifest.supports("max-running", arch) {
@@ -148,6 +160,37 @@ fn vision_off(v: Option<serde_json::Value>) -> bool {
     }
 }
 
+/// Relative path from `basalt_dir` (the cwd `basalt serve` runs in) to
+/// the pack, using forward slashes like the rest of the config. E.g.
+/// `<root>/basalt` -> `../models/<pack>`, `<root>/engines/ampere` ->
+/// `../../models/<pack>`.
+pub fn model_path_for(basalt_dir: &Path, model: &str) -> String {
+    format!(
+        "{}/{}",
+        relative_dir(basalt_dir, &presets::models_dir()),
+        model
+    )
+}
+
+/// `from` -> `to` as a relative directory path ("../.." style), or "."
+/// when both are the same directory.
+fn relative_dir(from: &Path, to: &Path) -> String {
+    let from: Vec<_> = from.components().collect();
+    let to: Vec<_> = to.components().collect();
+    let common = from.iter().zip(&to).take_while(|(a, b)| a == b).count();
+    let mut parts: Vec<String> = from[common..].iter().map(|_| "..".to_string()).collect();
+    parts.extend(
+        to[common..]
+            .iter()
+            .map(|component| component.as_os_str().to_string_lossy().into_owned()),
+    );
+    if parts.is_empty() {
+        ".".to_string()
+    } else {
+        parts.join("/")
+    }
+}
+
 /// Write the built config into the basalt folder (see `build_config`).
 pub fn write_config(
     basalt_dir: &Path,
@@ -213,6 +256,29 @@ mod tests {
             serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
         let _ = std::fs::remove_dir_all(&dir);
         cfg
+    }
+
+    #[test]
+    fn model_path_goes_up_from_engine_dir_to_models() {
+        let root = presets::repo_root();
+        // Legacy layout: one level below the root.
+        assert_eq!(
+            model_path_for(&root.join("basalt"), "pack.basalt"),
+            "../models/pack.basalt"
+        );
+        // engines/<variant> layout: two levels below the root. This used
+        // to produce "../models/..." -> engines/models/, file not found.
+        assert_eq!(
+            model_path_for(&root.join("engines").join("ampere"), "pack.basalt"),
+            "../../models/pack.basalt"
+        );
+        assert_eq!(
+            model_path_for(
+                &root.join("engines").join("blackwell"),
+                "nested/pack.basalt"
+            ),
+            "../../models/nested/pack.basalt"
+        );
     }
 
     #[test]

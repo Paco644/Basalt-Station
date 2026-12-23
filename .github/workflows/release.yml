@@ -50,15 +50,10 @@ jobs:
           releaseBody: |
             Basalt Studio ${{ github.ref_name }}
 
-            ## Features
-
-            - Serve models from saved configurations.
-            - Browse models in the model browser.
-
             ## Bug fixes
 
-            - Fix frontend type checking.
-            - Fix setup and update dialog text.
+            - First run / engine install now downloads and silently installs the CUDA 13 Toolkit when cuBLAS 13 (`cublasLt64_13.dll`) is missing, instead of failing `basalt serve` with "cuBLAS 13 did not load".
+            - Model path in generated configs is computed from the actual engine directory (`engines/<variant>`), so packs resolve to `<root>/models/` instead of the non-existent `engines/models/`. Fix `models[0]: file not found` on first start.
           releaseDraft: false
           prerelease: false
           uploadWorkflowArtifacts: true

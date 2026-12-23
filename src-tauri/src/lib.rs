@@ -1,6 +1,7 @@
 mod app_state;
 mod commands;
 mod credentials;
+mod cuda;
 mod db;
 mod diagnostics;
 mod engine;

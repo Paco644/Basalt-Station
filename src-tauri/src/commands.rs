@@ -198,6 +198,10 @@ pub struct InitialState {
     /// Last installed release for each engine architecture.
     pub engine_installs: Vec<crate::db::EngineInstallRecord>,
     pub basalt_installed: bool,
+    /// cuBLAS 13 DLLs present (beside basalt.exe, on PATH, or in a CUDA
+    /// 13 Toolkit). The setup popup also opens when the engine is
+    /// installed but CUDA is not, so first-run setup installs it.
+    pub cuda_installed: bool,
     pub running: bool,
     pub port: Option<u16>,
     /// Where `packs` was scanned from (shown when the list is empty).
@@ -227,6 +231,7 @@ pub fn get_initial_state(
         engine: engine_info,
         engine_installs,
         basalt_installed: basalt_ready(),
+        cuda_installed: crate::cuda::cublas_present(&presets::basalt_dir()),
         running: crate::sync::lock(&state.child)?.is_some(),
         port: *crate::sync::lock(&state.port)?,
         models_dir: presets::models_dir().display().to_string(),
@@ -486,7 +491,21 @@ async fn install_basalt_release(
     // Every fork gets its own engine folder and .venv. The legacy basalt/
     // folder is never overwritten by a different architecture.
     let dir = presets::basalt_dir_for(target.variant);
-    *crate::sync::lock(&progress)? = Some(("installing portable Python...".into(), 5.0));
+    // First thing, before Python / downloading / unpacking: `basalt serve`
+    // needs cuBLAS 13, so install the CUDA Toolkit now, not at first serve.
+    // Best-effort: a missing cuBLAS must not abort the engine install itself.
+    *crate::sync::lock(&progress)? = Some(("installing CUDA Toolkit 13 (cuBLAS)...".into(), 5.0));
+    let cuda_dir = dir.clone();
+    let cuda_log = log_buf.clone();
+    let cuda =
+        tokio::task::spawn_blocking(move || crate::cuda::ensure_toolkit(&cuda_dir, cuda_log))
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r.map_err(|e| e.to_string()));
+    if let Err(error) = cuda {
+        install::push_line(&log_buf, format!("CUDA 13 cuBLAS not installed: {error}"));
+    }
+    *crate::sync::lock(&progress)? = Some(("installing portable Python...".into(), 10.0));
     let runtime_dir = dir.clone();
     let runtime_log = log_buf.clone();
     tokio::task::spawn_blocking(move || install::ensure_runtime(&runtime_dir, runtime_log))
@@ -560,6 +579,22 @@ pub async fn setup_basalt(state: tauri::State<'_, AppState>) -> Result<String, S
     refresh_child(&state)?;
     if crate::sync::lock(&state.child)?.is_some() {
         return Err("stop the server before installing Basalt".into());
+    }
+    // Very beginning of setup: install the CUDA Toolkit before checking
+    // whether an engine is already there, so a machine with an engine but
+    // no Toolkit (e.g. a friend's) gets cuBLAS before first serve too.
+    let cuda_dir = presets::basalt_dir();
+    let cuda_log = state.log_buf.clone();
+    let cuda =
+        tokio::task::spawn_blocking(move || crate::cuda::ensure_toolkit(&cuda_dir, cuda_log))
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|r| r.map_err(|e| e.to_string()));
+    if let Err(error) = cuda {
+        install::push_line(
+            &state.log_buf,
+            format!("CUDA 13 cuBLAS not installed: {error}"),
+        );
     }
     if basalt_ready() {
         let info = refresh_engine_info(&state)?;
