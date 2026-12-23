@@ -1,6 +1,6 @@
 [package]
 name = "basalt-studio"
-version = "0.1.3"
+version = "0.1.4"
 edition = "2021"
 description = "Windows desktop launcher for the Basalt local inference server"
 license = "MIT"
