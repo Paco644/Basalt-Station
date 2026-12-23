@@ -57,9 +57,22 @@ async fn stream_to_file(
         .map_err(|e| e.to_string())?
         .error_for_status()
         .map_err(|e| e.to_string())?;
-    let total = resp.content_length().unwrap_or(0);
+    // Xet-backed files redirect to us.aws.cdn.hf.co; the final response
+    // usually carries Content-Length, but fall back to the resolver's
+    // X-Linked-Size header so the progress bar is not stuck at 0%.
+    let total = resp
+        .content_length()
+        .filter(|len| *len > 0)
+        .or_else(|| {
+            resp.headers()
+                .get("x-linked-size")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|value| value.parse::<u64>().ok())
+                .filter(|size| *size > 0)
+        })
+        .unwrap_or(0);
     if total > 0 {
-        set_job(map, id, |j| j.info.total += total);
+        set_job(map, id, |j| j.info.total = total);
     }
     if let Some(parent) = dest.parent() {
         std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;

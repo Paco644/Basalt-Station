@@ -11,6 +11,7 @@
 //! DLLs are missing, and does nothing when they are already there.
 
 use crate::{install, runner};
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 pub const CUBLAS_DLL: &str = "cublas64_13.dll";
@@ -68,7 +69,14 @@ pub fn cublas_present(basalt_dir: &Path) -> bool {
     false
 }
 
-fn download_blocking(url: &str, destination: &Path) -> std::io::Result<()> {
+/// Download `url` to `destination`, reporting progress in the 5..45%
+/// band of the setup dialog while doing so. Without this the first
+/// setup looked stuck at 0% for the whole (~2 GB) Toolkit download.
+fn download_blocking(
+    url: &str,
+    destination: &Path,
+    progress: Option<&crate::release::Progress>,
+) -> std::io::Result<()> {
     let mut response = reqwest::blocking::Client::new()
         .get(url)
         .header(reqwest::header::USER_AGENT, "basalt-studio")
@@ -76,12 +84,38 @@ fn download_blocking(url: &str, destination: &Path) -> std::io::Result<()> {
         .map_err(std::io::Error::other)?
         .error_for_status()
         .map_err(std::io::Error::other)?;
+    let total = response.content_length().unwrap_or(0);
     let mut file = std::fs::File::create(destination)?;
-    std::io::copy(&mut response, &mut file)?;
+    let mut got: u64 = 0;
+    let mut buffer = [0u8; 64 * 1024];
+    while let Ok(read) = response.read(&mut buffer) {
+        if read == 0 {
+            break;
+        }
+        file.write_all(&buffer[..read])?;
+        got += read as u64;
+        if total > 0 {
+            if let Some(progress) = progress {
+                if let Ok(mut guard) = progress.lock() {
+                    *guard = Some((
+                        format!(
+                            "downloading CUDA Toolkit 13 ({:.0}%)",
+                            got as f64 / total as f64 * 100.0
+                        ),
+                        5.0 + 40.0 * (got as f64 / total as f64) as f32,
+                    ));
+                }
+            }
+        }
+    }
+    file.flush()?;
     Ok(())
 }
 
-fn install_toolkit(buf: &install::LogBuf) -> std::io::Result<bool> {
+fn install_toolkit(
+    buf: &install::LogBuf,
+    progress: Option<&crate::release::Progress>,
+) -> std::io::Result<bool> {
     install::push_line(
         buf,
         format!("installing CUDA Toolkit {CUDA_VERSION} (silent, may prompt for admin)..."),
@@ -90,7 +124,7 @@ fn install_toolkit(buf: &install::LogBuf) -> std::io::Result<bool> {
     let installer = temp
         .path()
         .join(format!("cuda_{CUDA_VERSION}_windows_x86_64.exe"));
-    download_blocking(CUDA_INSTALLER_URL, &installer)?;
+    download_blocking(CUDA_INSTALLER_URL, &installer, progress)?;
     // Keep the downloaded installer out of the temp dir's lifetime: run it
     // before the guard drops. `-s` = silent; the Toolkit's bin folder is
     // added to PATH by the installer itself.
@@ -112,7 +146,11 @@ fn install_toolkit(buf: &install::LogBuf) -> std::io::Result<bool> {
 /// Called at the very beginning of engine installation (setup_basalt /
 /// install_basalt_release), before the engine is downloaded or unpacked,
 /// so `basalt.exe` does not need to exist yet.
-pub fn ensure_toolkit(basalt_dir: &Path, buf: install::LogBuf) -> std::io::Result<bool> {
+pub fn ensure_toolkit(
+    basalt_dir: &Path,
+    buf: install::LogBuf,
+    progress: Option<&crate::release::Progress>,
+) -> std::io::Result<bool> {
     if cublas_present(basalt_dir) {
         install::push_line(&buf, "CUDA 13 cuBLAS DLLs found".into());
         return Ok(true);
@@ -121,7 +159,7 @@ pub fn ensure_toolkit(basalt_dir: &Path, buf: install::LogBuf) -> std::io::Resul
         &buf,
         "CUDA Toolkit 13 not found (no cuBLAS 13 DLLs) - installing it...".into(),
     );
-    if install_toolkit(&buf)? && cublas_present(basalt_dir) {
+    if install_toolkit(&buf, progress)? && cublas_present(basalt_dir) {
         return Ok(true);
     }
     Err(std::io::Error::other(

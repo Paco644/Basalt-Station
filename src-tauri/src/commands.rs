@@ -497,15 +497,17 @@ async fn install_basalt_release(
     *crate::sync::lock(&progress)? = Some(("installing CUDA Toolkit 13 (cuBLAS)...".into(), 5.0));
     let cuda_dir = dir.clone();
     let cuda_log = log_buf.clone();
-    let cuda =
-        tokio::task::spawn_blocking(move || crate::cuda::ensure_toolkit(&cuda_dir, cuda_log))
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|r| r.map_err(|e| e.to_string()));
+    let cuda_progress = progress.clone();
+    let cuda = tokio::task::spawn_blocking(move || {
+        crate::cuda::ensure_toolkit(&cuda_dir, cuda_log, Some(&cuda_progress))
+    })
+    .await
+    .map_err(|e| e.to_string())
+    .and_then(|r| r.map_err(|e| e.to_string()));
     if let Err(error) = cuda {
         install::push_line(&log_buf, format!("CUDA 13 cuBLAS not installed: {error}"));
     }
-    *crate::sync::lock(&progress)? = Some(("installing portable Python...".into(), 10.0));
+    *crate::sync::lock(&progress)? = Some(("installing portable Python...".into(), 50.0));
     let runtime_dir = dir.clone();
     let runtime_log = log_buf.clone();
     tokio::task::spawn_blocking(move || install::ensure_runtime(&runtime_dir, runtime_log))
@@ -514,7 +516,7 @@ async fn install_basalt_release(
         .map_err(|e| e.to_string())?;
     let client = reqwest::Client::new();
     install::push_line(&log_buf, format!("installing basalt {tag}..."));
-    *crate::sync::lock(&progress)? = Some(("downloading engine...".into(), 15.0));
+    *crate::sync::lock(&progress)? = Some(("downloading engine...".into(), 55.0));
     let temp_dir = tempfile::tempdir().map_err(|error| error.to_string())?;
     let tmp = temp_dir.path().join("basalt.zip");
     release::download(&client, &url, &tmp, &progress)
@@ -586,7 +588,7 @@ pub async fn setup_basalt(state: tauri::State<'_, AppState>) -> Result<String, S
     let cuda_dir = presets::basalt_dir();
     let cuda_log = state.log_buf.clone();
     let cuda =
-        tokio::task::spawn_blocking(move || crate::cuda::ensure_toolkit(&cuda_dir, cuda_log))
+        tokio::task::spawn_blocking(move || crate::cuda::ensure_toolkit(&cuda_dir, cuda_log, None))
             .await
             .map_err(|e| e.to_string())
             .and_then(|r| r.map_err(|e| e.to_string()));
