@@ -736,6 +736,37 @@ fn launch_server(state: &AppState, config: &Path, port: u16, label: &str) -> Res
     Ok(pid)
 }
 
+/// Lower `max_context` (halving) until the engine's own --gpu-plan says
+/// the pack fits, instead of launching and dying with "0 MiB available".
+/// A pack whose weights alone exceed free VRAM (e.g. a 17 GB NVFP4 pack on
+/// an 8 GB card) is reported plainly, since no context size fixes that.
+fn fit_context_to_gpu(mut preset: presets::Preset) -> Result<presets::Preset, String> {
+    loop {
+        let plan = crate::diagnostics::run_gpu_plan(preset.clone());
+        let Ok(plan) = plan else {
+            return Ok(preset); // plan unavailable: serve with the preset as-is
+        };
+        let Some(memory) = plan.json.as_ref().and_then(|json| json.get("memory")) else {
+            return Ok(preset);
+        };
+        let verdict = memory.get("verdict").and_then(|v| v.as_str()).unwrap_or("");
+        if verdict != "no" {
+            return Ok(preset);
+        }
+        let why = memory
+            .get("why")
+            .and_then(|v| v.as_str())
+            .unwrap_or("does not fit in device memory");
+        if preset.max_context <= 4096 {
+            return Err(format!(
+                "GPU does not have enough VRAM for {} at any context size ({why}). Pick a smaller model, or close other GPU apps and try again.",
+                preset.model
+            ));
+        }
+        preset.max_context = (preset.max_context / 2).max(4096);
+    }
+}
+
 #[tauri::command]
 pub async fn start_server(
     preset: presets::Preset,
@@ -754,6 +785,7 @@ pub async fn start_server(
     };
     ensure_engine_ready(&state).await?;
     *crate::sync::lock(&state.server_error)? = None;
+    let preset = fit_context_to_gpu(preset)?;
     let dir = presets::basalt_dir();
     let cfg = server::write_config(&dir, &preset, Some(&pack)).map_err(|e| e.to_string())?;
     let port = if preset.port == 0 { 8080 } else { preset.port };
