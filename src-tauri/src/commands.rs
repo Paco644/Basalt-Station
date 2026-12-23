@@ -792,6 +792,12 @@ pub async fn start_server(
     };
     ensure_engine_ready(&state).await?;
     *crate::sync::lock(&state.server_error)? = None;
+    // A 3080 (Ampere) served by the Blackwell fallback engine reports
+    // 0 MiB available at load: fail loudly instead of dying in the engine.
+    let info = refresh_engine_info(&state)?;
+    if info.gpu_architecture == engine::EngineVariant::Unknown {
+        return Err("No NVIDIA GPU was detected (is nvidia-smi on PATH?). Basalt cannot serve without a GPU.".into());
+    }
     let preset = fit_context_to_gpu(preset)?;
     let dir = presets::basalt_dir();
     let cfg = server::write_config(&dir, &preset, Some(&pack)).map_err(|e| e.to_string())?;

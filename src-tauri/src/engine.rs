@@ -246,8 +246,15 @@ fn command_output(program: &Path, args: &[&str]) -> Option<std::process::Output>
 }
 
 fn nvidia_smi_devices() -> Option<Vec<GpuDevice>> {
+    // Bare name first (PATH), then the driver's System32 location: a
+    // machine whose PATH lacks System32 would otherwise fall through to
+    // the Blackwell default and install the wrong engine for a 3080.
+    let program = [Path::new("nvidia-smi"), Path::new(r"C:\Windows\System32\nvidia-smi.exe")]
+        .into_iter()
+        .find(|path| command_output(path, &["--version"]).is_some())
+        .unwrap_or_else(|| Path::new("nvidia-smi"));
     let output = command_output(
-        Path::new("nvidia-smi"),
+        program,
         &[
             "--query-gpu=index,name,memory.total,compute_cap",
             "--format=csv,noheader,nounits",
