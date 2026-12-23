@@ -757,11 +757,18 @@ fn fit_context_to_gpu(mut preset: presets::Preset) -> Result<presets::Preset, St
             .get("why")
             .and_then(|v| v.as_str())
             .unwrap_or("does not fit in device memory");
-        if preset.max_context <= 4096 {
-            return Err(format!(
-                "GPU does not have enough VRAM for {} at any context size ({why}). Pick a smaller model, or close other GPU apps and try again.",
-                preset.model
-            ));
+        if preset.max_context <= 8192 {
+            // Experts offload to system RAM, so only a weights-only
+            // shortfall is fatal at low context; otherwise serve at
+            // 4096 and let the RAM tier take the rest.
+            if why.to_lowercase().contains("weights") {
+                return Err(format!(
+                    "GPU does not have enough VRAM for {} ({why}). Pick a smaller model, or close other GPU apps and try again.",
+                    preset.model
+                ));
+            }
+            preset.max_context = 4096;
+            return Ok(preset);
         }
         preset.max_context = (preset.max_context / 2).max(4096);
     }
